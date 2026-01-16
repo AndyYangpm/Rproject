@@ -1,0 +1,257 @@
+# 代码用于批量转化来自empower导出的文件。
+
+-   .cdf是常用的以二进制格式保存的色谱文件，几乎所有的色谱软件都支持导出.cdf、.arw和.pdf文件。大部分软件都无法打开。
+-   .arw文件只保留了色谱图的x和y，以及一些选择的预设内容。origin软件可以直接读取并重新绘制出色谱图。
+-   .pdf文件是积分之后的单个结果报告，包含了很多信息，包括进样信息、方法名称、日期、色谱图、积分结果表等。对于液相数据处理都是非常有用的。
+-   因此建议任何时候都将.cdf、.arw和.pdf文件一起保存，以便后续的数据处理和分析。
+
+# water Empower的缺点
+
+Empower导出的文件通常使用默认的命名规则，缺乏一致性和描述性，导致文件难以识别和管理。因此该代码通过读取文件中的样品名称属性，批量重命名文件，使其更具描述性和易于识别。大大方便了后期原始数的分析与储存。
+
+```{r}
+# 设定需要更改的文件报存目录
+folder_path <- "F:/260116"
+
+# 设定重命名文件的前缀
+prefix <- "260116_" 
+
+```
+
+# 批量转化cdf文件名
+
+```{r cdf文件批量重命名, echo=TRUE, message=FALSE}
+library(ncdf4)
+
+# 1. 定义文件夹路径（请确保路径正确，建议使用正斜杠）
+
+# 2. 获取该文件夹下所有的 .cdf 文件
+file_list <- list.files(path = folder_path, pattern = "\\.cdf$", full.names = TRUE, ignore.case = TRUE)
+
+# 3. 循环处理每个文件
+for (file in file_list) {
+  
+  # 打开 CDF 文件
+  nc <- tryCatch({
+    nc_open(file)
+  }, error = function(e) {
+    message(paste("无法打开文件:", file))
+    return(NULL)
+  })
+  
+  if (is.null(nc)) next
+  
+  # 提取全局属性中的 sample_name
+  # 注意：在某些 CDF 标准中，属性名可能是 "sample_name" 或 "experiment_label"
+  s_name <- ncatt_get(nc, 0, "sample_name")$value
+  
+  # 关闭文件（必须先关闭，否则 Windows 下无法重命名）
+  nc_close(nc)
+  
+  # 如果成功获取到名字且不为空
+  if (!is.null(s_name) && s_name != "") {
+    
+    # 清理非法文件名字符（防止 sample_name 包含 / \ : * ? " < > |）
+    clean_name <- gsub("[\\/:*?\"<>|]", "_", s_name)
+    
+    # 构建新路径
+    new_file_path <- file.path(folder_path, paste0(prefix, clean_name, ".cdf"))
+    
+    # 执行重命名
+    if (file != new_file_path) {
+      success <- file.rename(file, new_file_path)
+      if (success) {
+        message(paste("成功:", basename(file), "->", paste0(clean_name, ".cdf")))
+      } else {
+        message(paste("失败: 无法重命名", basename(file)))
+      }
+    }
+  } else {
+    message(paste("跳过:", basename(file), "(未找到 sample_name 属性)"))
+  }
+}
+```
+
+# 文件名包含中文时的批量转化cdf文件名
+
+```{r}
+library(ncdf4)
+
+# 1. 定义文件夹路径
+
+
+# 2. 获取该文件夹下所有的 .cdf 文件
+file_list <- list.files(path = folder_path, pattern = "\\.cdf$", full.names = TRUE, ignore.case = TRUE)
+
+# 3. 循环处理每个文件
+for (file in file_list) {
+  
+  # 打开 CDF 文件
+  nc <- tryCatch({
+    nc_open(file)
+  }, error = function(e) {
+    message(paste("无法打开文件:", file))
+    return(NULL)
+  })
+  
+  if (is.null(nc)) next
+  
+  # 提取全局属性中的 sample_name
+  s_name <- ncatt_get(nc, 0, "sample_name")$value
+  
+  # 关闭文件（必须先关闭）
+  nc_close(nc)
+  
+  # 如果成功获取到名字且不为空
+  if (!is.null(s_name) && s_name != "") {
+    
+    # 【新增步骤】强制修复编码问题
+    # 尝试将 GBK 编码转换为 UTF-8，以支持中文
+    # 如果仪器软件比较老，一般是 "GBK" 或 "GB18030"
+    s_name_fixed <- tryCatch({
+      iconv(s_name, from = "GBK", to = "UTF-8")
+    }, error = function(e) {
+      return(s_name) # 如果转换失败，保持原样
+    })
+    
+    # 如果转换后变成了 NA（说明不是GBK或者无法识别），则回退到原始字符串
+    if (is.na(s_name_fixed)) s_name_fixed <- s_name
+    
+    # 清理非法文件名字符（现在对 s_name_fixed 操作）
+    clean_name <- gsub("[\\/:*?\"<>|]", "_", s_name_fixed)
+    
+    # 构建新路径
+    new_file_path <- file.path(folder_path, paste0(prefix, clean_name, ".cdf"))
+    
+    # 执行重命名
+    if (file != new_file_path) {
+      success <- file.rename(file, new_file_path)
+      if (success) {
+        message(paste("成功:", basename(file), "->", paste0(prefix, clean_name, ".cdf")))
+      } else {
+        message(paste("失败: 无法重命名", basename(file)))
+      }
+    }
+  } else {
+    message(paste("跳过:", basename(file), "(未找到 sample_name 属性)"))
+  }
+}
+```
+
+# 批量转化arw文件名
+
+```{r arw, echo=TRUE}
+# 1. 设置文件夹路径
+
+# 2. 获取文件夹下所有 .arw 文件
+file_list <- list.files(path = folder_path, pattern = "\\.arw$", full.names = TRUE, ignore.case = TRUE)
+
+# 3. 循环处理
+for (old_path in file_list) {
+  
+  # 读取文件的行
+  # n = 2 表示只读取前两行，效率很高
+  file_con <- file(old_path, open = "r", encoding = "GBK") # 如果有中文乱码可尝试 "UTF-8"
+  all_lines <- readLines(file_con, n = 2, warn = FALSE)
+  close(file_con)
+  
+  # 提取第二行作为样品名称
+  if (length(all_lines) >= 2) {
+    sample_name <- trimws(all_lines[2]) # 去掉两端空格
+    
+    # 如果第二行不为空
+    if (sample_name != "") {
+      
+      # 重要：清理非法文件名字符 (Windows 不允许 / \ : * ? " < > |)
+      clean_name <- gsub("[\\/:*?\"<>|]", "_", sample_name)
+      
+      # 构建新旧路径
+      file_dir <- dirname(old_path)
+      new_path <- file.path(file_dir, paste0(prefix, clean_name, ".arw"))
+      
+      # 执行重命名 (确保新文件名不与旧文件名相同)
+      if (old_path != new_path) {
+        # 检查目标文件名是否已存在，防止覆盖
+        if (!file.exists(new_path)) {
+          success <- file.rename(old_path, new_path)
+          if (success) {
+            cat("成功: ", basename(old_path), " -> ", clean_name, ".arw\n")
+          } else {
+            cat("失败: 无法重命名 ", basename(old_path), "\n")
+          }
+        } else {
+          cat("跳过: ", clean_name, ".arw 已存在\n")
+        }
+      }
+    } else {
+      cat("跳过: ", basename(old_path), " 第二行为空\n")
+    }
+  } else {
+    cat("跳过: ", basename(old_path), " 文件行数不足\n")
+  }
+}
+```
+
+# 批量转化导出自empower的单个结果向导pdf文件名
+
+```{r pdf, echo=TRUE}
+library(pdftools)
+library(stringr)
+
+
+
+pdf_files <- list.files(folder_path, pattern = "\\.pdf$", full.names = TRUE)
+
+for (file_path in pdf_files) {
+  
+  # 1. 读取文本
+  text_content <- tryCatch({
+    pdf_text(file_path)[1] 
+  }, error = function(e) { NA })
+  
+  if (is.na(text_content)) next 
+  
+  # 2. 改进后的正则提取
+  # 解释：
+  # \\s* -> 允许 "样品名称" 后有任意个空格
+  # [:：]? -> 匹配英文冒号或中文冒号（可选）
+  # \\s* -> 冒号后允许再有空格
+  # (\\S+) -> 抓取真正的名称
+  match_result <- str_match(text_content, "样品名称\\s*[:：]?\\s*(\\S+)")
+  sample_name <- match_result[1, 2]
+  
+  # 3. 只有提取到了内容才处理
+  if (!is.na(sample_name) && sample_name != "") {
+    
+    # === 新增步骤：清洗非法字符 ===
+    # 这一步会把如果不小心抓到的 : / \ * ? " < > | 全部删掉
+    safe_name <- str_replace_all(sample_name, "[\\\\/:*?\"<>|]", "")
+    
+    # 再次检查清洗后是否为空
+    if (safe_name == "") {
+      message(paste("跳过：文件名无效 ->", basename(file_path)))
+      next
+    }
+    
+    new_path <- file.path(dirname(file_path), paste0(prefix, safe_name, ".pdf"))
+    
+    # 4. 执行重命名
+    if (file.exists(new_path)) {
+      message(paste("跳过（文件已存在）：", safe_name))
+    } else {
+      # 使用 file.rename 而不是 file_rename
+      result <- file.rename(from = file_path, to = new_path)
+      if (result) {
+        message(paste("成功：", basename(file_path), "->", paste0(prefix, safe_name, ".pdf")))
+      } else {
+        message(paste("失败：系统拒绝重命名 ->", basename(file_path)))
+      }
+    }
+    
+  } else {
+    # 调试信息：如果没抓到，打印前50个字看看发生了什么
+    message(paste("未找到名称：", basename(file_path)))
+    print(substr(text_content, 1, 50)) 
+  }
+}
+```
